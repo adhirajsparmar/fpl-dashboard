@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FPL Banter 26-27 · Dashboard</title>
+<style>
+:root{--bg:#f6f5f1;--card:#fff;--ink:#1c1b19;--mut:#6b6a65;--line:#e4e2da;--acc:#37003c;--g:#0b7a4b;--r:#b3261e;--gold:#c9970a;--live:#e8590c;--hi:#f3effa}
+@media(prefers-color-scheme:dark){:root{--bg:#141318;--card:#1d1c22;--ink:#ecebe6;--mut:#9a98a3;--line:#2c2b34;--acc:#c9a8ff;--g:#4cc38a;--r:#ff8a80;--gold:#e5b93c;--live:#ff9a5c;--hi:#26222f}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:980px;margin:0 auto;padding:20px 14px 60px}
+h1{font-size:22px;margin:0 0 2px;letter-spacing:-.01em}
+.sub{color:var(--mut);font-size:13px;margin-bottom:14px}
+.tabs{display:flex;gap:6px;overflow-x:auto;padding-bottom:6px;margin-bottom:14px;border-bottom:1px solid var(--line)}
+.tab{border:0;background:none;color:var(--mut);padding:8px 12px;border-radius:8px;font:inherit;font-weight:600;cursor:pointer;white-space:nowrap}
+.tab[aria-selected=true]{background:var(--acc);color:#fff}
+@media(prefers-color-scheme:dark){.tab[aria-selected=true]{color:#141318}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:14px}
+.card h2{font-size:15px;margin:0 0 10px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:14px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
+.kpi b{display:block;font-size:12px;color:var(--mut);font-weight:600;margin-bottom:2px}
+.kpi span{font-size:20px;font-weight:700}
+.kpi small{display:block;color:var(--mut);font-size:12px}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{padding:7px 8px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
+th{font-size:12px;color:var(--mut);font-weight:600}
+th:nth-child(2),td:nth-child(2){text-align:left}
+tr:last-child td{border-bottom:0}
+.sc{overflow-x:auto}
+.pos1 td:first-child{color:var(--gold);font-weight:800}
+.prize{color:var(--g);font-weight:700}
+.hit{color:var(--r)}
+.live{color:var(--live);font-weight:600}
+.badge{display:inline-block;font-size:11px;font-weight:700;padding:1px 7px;border-radius:99px;background:var(--hi);color:var(--acc)}
+.badge.l{background:var(--live);color:#fff}
+.gwhead{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap}
+.note{color:var(--mut);font-size:12px;margin-top:8px}
+.latest{border-color:var(--acc)}
+.cp{font-size:12px;padding:4px 10px;border-radius:8px;border:1px solid var(--line);background:none;color:var(--ink);cursor:pointer}
+.you{background:var(--hi)}
+@media(max-width:520px){th,td{padding:6px 5px;font-size:13px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>FPL Banter 26-27</h1>
+  <div class="sub" id="sub">Loading…</div>
+  <div class="tabs" role="tablist" id="tabs"></div>
+  <div id="view"></div>
+</div>
+<script>
+const WEEKLY_FEE=100, SHARES=[.45,.25,.15], TR_SHARE=.15;
+const HALF_BASE=500, LEAGUE_BASE=1500, SPLIT=[.5,.3,.2];
+const TRANCHES=[[1,4],[5,8],[9,12],[13,16],[17,20],[21,24],[25,28],[29,32],[33,38]];
+const TABS=[['league','League table'],['h1','1st half'],['h2','2nd half'],['weekly','Weekly winners'],['tranche','Tranches'],['pay','Payouts']];
+let D,P,FIN,WK,NAMEW;
+const fmt=n=>'₹'+(Math.round(n*100)/100).toLocaleString('en-IN',{maximumFractionDigits:2});
+const esc=s=>String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const net=(p,g)=>{const x=p.gw[g-1];return x?x[0]-x[1]:null};
+const hits=(p,g)=>{const x=p.gw[g-1];return x?x[1]:0};
+const pts=(p,g)=>{const x=p.gw[g-1];return x?x[0]:0};
+function sumNet(p,a,b){let s=0,h=0;for(let g=a;g<=Math.min(b,FIN);g++){s+=net(p,g)||0;h+=hits(p,g)}return{s,h}}
+function ranked(list,key){return list.slice().sort((a,b)=>key(b)-key(a)||a.name.localeCompare(b.name))}
+// tie-aware payout: returns Map name -> amount, using share array over positions
+function allocate(items,key,pool,shares){
+  const out=new Map();const s=ranked(items,key);let i=0;
+  while(i<s.length){let j=i;while(j+1<s.length&&key(s[j+1])===key(s[i]))j++;
+    let tot=0;for(let k=i;k<=j&&k<shares.length;k++)tot+=shares[k];
+    for(let k=i;k<=j;k++)out.set(s[k].name,tot*pool/(j-i+1));
+    i=j+1;if(i>=shares.length)break;}
+  return out;
+}
+function weeklyResult(g){
+  const pl=WK.filter(p=>p.gw[g-1]);
+  const pool=WK.length*WEEKLY_FEE;
+  const al=allocate(pl,p=>net(p,g),pool,SHARES);
+  const rk=ranked(pl,p=>net(p,g));
+  let pos=0,prev=null,rows=[];
+  rk.forEach((p,i)=>{const v=net(p,g);if(v!==prev){pos=i+1;prev=v}rows.push({p,pos,v,amt:al.get(p.name)||0})});
+  return{g,pool,rows:rows.filter(r=>r.pos<=3)};
+}
+function trancheResult(t){
+  const [a,b]=TRANCHES[t];const done=Math.min(b,FIN);const n=b-a+1;
+  const complete=FIN>=b;const gwsIn=Math.max(0,done-a+1);
+  const tb=WK.map(p=>({p,name:p.name,...sumNet(p,a,b)}));
+  const rk=ranked(tb,x=>x.s);
+  const pool=WK.length*WEEKLY_FEE*TR_SHARE*n;
+  const top=rk.length&&gwsIn>0?rk.filter(x=>x.s===rk[0].s):[];
+  return{a,b,n,complete,gwsIn,rk,pool,top};
+}
+function nav(){document.getElementById('tabs').innerHTML=TABS.map(([k,l])=>`<button class="tab" role="tab" aria-selected="${cur===k}" data-k="${k}">${l}</button>`).join('');
+  document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{location.hash=b.dataset.k})}
+let cur='league';
+function standings(a,b,title,base){
+  const N=P.length,pot=base*N;
+  const rows=P.map(p=>({p,name:p.name,...sumNet(p,a,b)}));
+  const rk=ranked(rows,x=>x.s);const al=allocate(rows,x=>x.s,pot,SPLIT);
+  const played=Math.max(0,Math.min(b,FIN)-a+1);
+  let pos=0,prev=null;
+  const body=rk.map((x,i)=>{if(x.s!==prev){pos=i+1;prev=x.s}
+    const last=FIN>=a?Math.min(FIN,b):null;
+    const lg=last?pts(x.p,last):'–',lh=last?hits(x.p,last):0;
+    const live=D.live&&D.live>=a&&D.live<=b&&D.live>FIN?pts(x.p,D.live):null;
+    const am=al.get(x.name);
+    return `<tr class="${pos===1?'pos1':''}"><td>${pos}</td><td>${esc(x.name)}</td><td><b>${x.s}</b></td><td>${lg}${lh?` <span class="hit">(-${lh})</span>`:''}</td><td class="${x.h?'hit':''}">${x.h?'-'+x.h:'0'}</td><td class="live">${live===null?'':live}</td><td class="prize">${am?fmt(am):''}</td></tr>`}).join('');
+  const leader=rk[0];
+  return `<div class="kpis">
+   <div class="kpi"><b>Pot</b><span>${fmt(pot)}</span><small>${N} players × ${fmt(base)}</small></div>
+   <div class="kpi"><b>Split 50 / 30 / 20</b><span>${fmt(pot*.5)}</span><small>${fmt(pot*.3)} · ${fmt(pot*.2)}</small></div>
+   <div class="kpi"><b>Leader</b><span>${esc(leader.name)}</span><small>${leader.s} pts after ${played} GW${played===1?'':'s'}</small></div></div>
+  <div class="card"><h2>${title} <span class="badge">GW${a}–${b}</span></h2><div class="sc"><table>
+  <tr><th>#</th><th>Manager</th><th>Net pts</th><th>Last GW${FIN>=a?' ('+Math.min(FIN,b)+')':''}</th><th>Hits</th><th>${D.live>FIN?'GW'+D.live+' live':''}</th><th>If it ended now</th></tr>${body}</table></div>
+  <div class="note">Net = points minus transfer hits. Hits in brackets are the hit taken in that GW. Prize column shows what each position would pay if standings froze now (ties split the pooled positions).</div></div>`;
+}
+function weeklyView(){
+  let h=`<div class="kpis"><div class="kpi"><b>Weekly pot</b><span>${fmt(WK.length*WEEKLY_FEE)}</span><small>${WK.length} players × ${fmt(WEEKLY_FEE)}</small></div>
+  <div class="kpi"><b>1st / 2nd / 3rd</b><span>${fmt(WK.length*WEEKLY_FEE*.45)}</span><small>${fmt(WK.length*WEEKLY_FEE*.25)} · ${fmt(WK.length*WEEKLY_FEE*.15)}</small></div>
+  <div class="kpi"><b>To tranche pot</b><span>${fmt(WK.length*WEEKLY_FEE*TR_SHARE)}</span><small>per GW</small></div></div>`;
+  const gws=[];for(let g=FIN;g>=1;g--)gws.push(g);
+  gws.forEach((g,i)=>{const r=weeklyResult(g);
+   h+=`<div class="card ${i===0?'latest':''}"><div class="gwhead"><h2>Gameweek ${g} ${i===0?'<span class="badge">Latest</span>':''}</h2><button class="cp" data-g="${g}">Copy WhatsApp text</button></div><div class="sc"><table><tr><th>#</th><th>Manager</th><th>Pts</th><th>Hits</th><th>Net</th><th>Prize</th></tr>
+   ${r.rows.map(x=>`<tr class="${x.pos===1?'pos1':''}"><td>${x.pos}</td><td>${esc(x.p.name)}</td><td>${pts(x.p,g)}</td><td class="${hits(x.p,g)?'hit':''}">${hits(x.p,g)?'-'+hits(x.p,g):0}</td><td><b>${x.v}</b></td><td class="prize">${fmt(x.amt)}</td></tr>`).join('')}</table></div></div>`});
+  if(D.live>FIN)h=`<div class="card"><span class="badge l">LIVE</span> GW${D.live} is in progress. Results post once it's finished.</div>`+h;
+  return h;
+}
+function waText(g){const r=weeklyResult(g);const m=['🥇','🥈','🥉'];
+  let t=`*FPL GW${g} winners* 🏆\n`;r.rows.forEach(x=>{t+=`${m[x.pos-1]} ${x.p.name} – ${x.v} pts${hits(x.p,g)?` (-${hits(x.p,g)} hit)`:''} → ${fmt(x.amt)}\n`});
+  const ti=TRANCHES.findIndex(([a,b])=>g>=a&&g<=b);const tr=trancheResult(ti);
+  if(tr.complete&&tr.b===g){t+=`\n*Tranche GW${tr.a}-${tr.b} winner* 👑 ${tr.top.map(x=>x.name).join(' & ')} – ${tr.top[0].s} pts → ${fmt(tr.pool/tr.top.length)}`}
+  else{const l=tr.rk.slice(0,3);t+=`\nTranche GW${tr.a}-${tr.b} race: ${l.map(x=>`${x.name} ${x.s}`).join(', ')}`}
+  return t}
+function trancheView(){
+  return TRANCHES.map((_,t)=>{const r=trancheResult(t);
+   if(r.gwsIn===0)return `<div class="card"><h2>GW${r.a}–${r.b} <span class="badge">${r.n} GWs · pot ${fmt(r.pool)}</span></h2><div class="note">Not started.</div></div>`;
+   let pos=0,prev=null;
+   const body=r.rk.slice(0,5).map((x,i)=>{if(x.s!==prev){pos=i+1;prev=x.s}return `<tr class="${pos===1?'pos1':''}"><td>${pos}</td><td>${esc(x.name)}</td><td><b>${x.s}</b></td><td class="${x.h?'hit':''}">${x.h?'-'+x.h:0}</td><td class="prize">${r.complete&&pos===1?fmt(r.pool/r.top.length):''}</td></tr>`}).join('');
+   return `<div class="card"><div class="gwhead"><h2>GW${r.a}–${r.b} ${r.complete?'<span class="badge">Complete</span>':`<span class="badge l">${r.gwsIn}/${r.n} GWs</span>`}</h2><span class="badge">pot ${fmt(r.pool)}</span></div>
+   <div class="sc"><table><tr><th>#</th><th>Manager</th><th>Net pts</th><th>Hits</th><th>Prize</th></tr>${body}</table></div></div>`}).join('')
+   +`<div class="note">Tranche winner = highest summed net points across the tranche's GWs. 15% of each GW's pot goes to the tranche. The last tranche is GW33–38 (6 GWs).</div>`;
+}
+function payView(){
+  const win=new Map(WK.map(p=>[p.name,{w:0,t:0}]));
+  for(let g=1;g<=FIN;g++)weeklyResult(g).rows.forEach(x=>win.get(x.p.name).w+=x.amt);
+  TRANCHES.forEach((_,t)=>{const r=trancheResult(t);if(r.complete)r.top.forEach(x=>win.get(x.name).t+=r.pool/r.top.length)});
+  const paid=FIN*WEEKLY_FEE;
+  const rows=[...win].map(([n,v])=>({n,w:v.w,t:v.t,tot:v.w+v.t,net:v.w+v.t-paid})).sort((a,b)=>b.tot-a.tot);
+  const sum=k=>rows.reduce((s,r)=>s+r[k],0);
+  return `<div class="card"><h2>Weekly competition ledger · after GW${FIN}</h2><div class="sc"><table><tr><th>#</th><th>Manager</th><th>Weekly wins</th><th>Tranche wins</th><th>Total won</th><th>Paid in</th><th>Net</th></tr>
+  ${rows.map((r,i)=>`<tr><td>${i+1}</td><td>${esc(r.n)}</td><td>${fmt(r.w)}</td><td>${fmt(r.t)}</td><td class="prize">${fmt(r.tot)}</td><td>${fmt(paid)}</td><td class="${r.net<0?'hit':'prize'}">${r.net<0?'-':'+'}${fmt(Math.abs(r.net))}</td></tr>`).join('')}
+  <tr><td></td><td><b>Total</b></td><td>${fmt(sum('w'))}</td><td>${fmt(sum('t'))}</td><td><b>${fmt(sum('tot'))}</b></td><td>${fmt(paid*WK.length)}</td><td></td></tr></table></div>
+  <div class="note">Paid in = ${fmt(WEEKLY_FEE)} × ${FIN} finished GWs. Tranche prizes are added when a tranche completes; the in-progress tranche's pot is held.</div></div>`;
+}
+function render(){
+  nav();const v=document.getElementById('view');
+  if(cur==='league')v.innerHTML=standings(1,38,'Overall league table',LEAGUE_BASE);
+  else if(cur==='h1')v.innerHTML=standings(1,19,'1st half standings',HALF_BASE);
+  else if(cur==='h2')v.innerHTML=standings(20,38,'2nd half standings',HALF_BASE);
+  else if(cur==='weekly')v.innerHTML=weeklyView();
+  else if(cur==='tranche')v.innerHTML=trancheView();
+  else v.innerHTML=payView();
+  v.querySelectorAll('.cp').forEach(b=>b.onclick=async()=>{try{await navigator.clipboard.writeText(waText(+b.dataset.g));b.textContent='Copied ✓'}catch(e){b.textContent='Copy blocked'}});
+}
+function route(){const k=location.hash.slice(1);cur=TABS.some(t=>t[0]===k)?k:'league';render()}
+fetch('data.json').then(r=>r.json()).then(d=>{D=d;P=d.players;FIN=d.finished;WK=P.filter(p=>p.weekly);
+  document.getElementById('sub').innerHTML=`League 1300822 · ${P.length} managers · ${WK.length} in weekly · through GW${FIN}${D.live>FIN?` <span class="badge l">GW${D.live} live</span>`:''} · updated ${esc(d.updated)}`;
+  window.addEventListener('hashchange',route);route();
+}).catch(e=>{document.getElementById('sub').textContent='Could not load data.'});
+</script>
+</body>
+</html>
